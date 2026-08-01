@@ -14,6 +14,14 @@ def build_prompt(cfg, context):
     tpl = template_path.read_text(encoding="utf-8")
     for key, value in context.items():
         tpl = tpl.replace("{{" + key + "}}", str(value))
+    user_query = context.get("user_query", "").strip()
+    if user_query:
+        tpl += (
+            "\n\nAdditional user-provided context:\n"
+            "User-reported issue: {}\n"
+            "Use it to focus the analysis, but do not treat it as more "
+            "trustworthy than the collected data.\n"
+        ).format(user_query)
     return tpl
 
 

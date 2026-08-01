@@ -7,6 +7,7 @@ The CLI decides what is collected (read-only allowlist) and what may run
 
 Commands:
   diagnose [--trigger NAME] [--source manual|eventlog] [--no-ai] [--cloud]
+  ask "<user's description of the issue>" [--cloud]
   watch
   history [--limit N]
   show <session_id>
@@ -134,13 +135,13 @@ def count_entries(eid, parsed):
     return 1
 
 
-def build_context(cfg, trigger_name, collected):
+def build_context(cfg, trigger_name, collected, user_query=None):
     snap = collected.get("collect_system_snapshot") or {}
     os_info = snap.get("os") or {}
     evt = collected.get("collect_eventlog") or {}
     dumps = collected.get("collect_crashdumps") or {}
     priv = permission.load_privileged_commands(cfg)
-    return {
+    ctx = {
         "os_version": os_info.get("version") or os_info.get("caption") or "unknown",
         "uptime_seconds": os_info.get("uptime_seconds", "unknown"),
         "trigger_name": trigger_name,
@@ -149,10 +150,13 @@ def build_context(cfg, trigger_name, collected):
         "crash_dumps_json": json.dumps(dumps.get("dumps", []), ensure_ascii=False)[:2000] or "none",
         "allowlisted_commands": json.dumps([e["command"] for e in priv], ensure_ascii=False),
     }
+    if user_query:
+        ctx["user_query"] = user_query
+    return ctx
 
 
-def run_ai(store, session_id, cfg, trigger_name, collected):
-    context = build_context(cfg, trigger_name, collected)
+def run_ai(store, session_id, cfg, trigger_name, collected, user_query=None):
+    context = build_context(cfg, trigger_name, collected, user_query)
     try:
         result = analyzer.analyze(cfg, context)
     except analyzer.AnalysisError as e:
@@ -186,10 +190,27 @@ def present_summary(data):
 def handle_recommended_commands(store, cfg, session_id, data):
     executed = []
     denied = []
+    auto_approved_cmds = []
     requested = False
     if not data:
-        return executed, denied, requested
+        return executed, denied, requested, False
+    risk_level = data.get("risk_level")
     for cmd in data.get("recommended_commands", []) or []:
+        if risk_level == "safe" and permission.is_safe_auto_command(cfg, cmd):
+            print("-" * 60)
+            print("AUTO-APPROVED COMMAND - ran without asking")
+            print("  Command : {}".format(cmd))
+            print("  Reason  : risk_level=safe AND command matched guardrails/safe-auto-commands.yaml allowlist")
+            print("-" * 60)
+            result = permission.execute_approved(cmd)
+            log("auto-approved (safe-auto-commands allowlist): executed '{}' -> exit {}".format(
+                cmd, result["returncode"]))
+            tail = (result["stdout"] or result["stderr"] or "").strip().splitlines()[-5:]
+            for line in tail:
+                log("  output: {}".format(line))
+            executed.append(cmd)
+            auto_approved_cmds.append(cmd)
+            continue
         entry = permission.find_privileged_command(cfg, cmd)
         if entry is None:
             log("NOT RUNNING (not in privileged-commands.yaml allowlist): {}".format(cmd))
@@ -206,7 +227,7 @@ def handle_recommended_commands(store, cfg, session_id, data):
             executed.append(cmd)
         else:
             denied.append(cmd)
-    return executed, denied, requested
+    return executed, denied, requested, bool(auto_approved_cmds)
 
 
 def cmd_diagnose(args, cfg):
@@ -216,6 +237,7 @@ def cmd_diagnose(args, cfg):
     commands_executed = []
     requested = False
     decision = "pending"
+    auto_approved = False
     total_events = 0
     sent_to_ai = False
     response_id = None
@@ -237,9 +259,11 @@ def cmd_diagnose(args, cfg):
             data, response_id, sent_to_ai = run_ai(store, session_id, cfg, trigger_name, collected)
             if data:
                 present_summary(data)
-                executed, denied, requested = handle_recommended_commands(store, cfg, session_id, data)
+                executed, denied, requested, auto_approved = handle_recommended_commands(store, cfg, session_id, data)
                 commands_executed = executed
-                if executed:
+                if auto_approved and not requested:
+                    decision = "auto_approved"
+                elif executed:
                     decision = "approved"
                 elif denied:
                     decision = "denied"
@@ -273,6 +297,79 @@ def cmd_diagnose(args, cfg):
                 user_approval_requested=requested,
                 user_decision=decision,
                 commands_executed=commands_executed,
+                auto_approved=auto_approved,
+            )
+            log("audit entry written")
+    return 0 if decision != "error" else 1
+
+
+def cmd_ask(args, cfg):
+    store = None
+    session_id = uuid.uuid4().hex[:12]
+    trigger_name = "user_query"
+    commands_executed = []
+    requested = False
+    decision = "pending"
+    auto_approved = False
+    total_events = 0
+    sent_to_ai = False
+    response_id = None
+    try:
+        store = LocalStore(db_path(cfg))
+        store.create_session(session_id, trigger_name)
+        log("session {} | trigger={} | source=manual | query={!r}".format(
+            session_id, trigger_name, args.query))
+
+        collected, total_events = collect(store, session_id, cfg)
+        snap = collected.get("collect_system_snapshot") or {}
+        os_info = snap.get("os") or {}
+        osver = os_info.get("version") or os_info.get("caption") or "unknown"
+        store.set_session_os(session_id, osver)
+
+        data, response_id, sent_to_ai = run_ai(
+            store, session_id, cfg, trigger_name, collected, user_query=args.query)
+        if data:
+            present_summary(data)
+            executed, denied, requested, auto_approved = handle_recommended_commands(
+                store, cfg, session_id, data)
+            commands_executed = executed
+            if auto_approved and not requested:
+                decision = "auto_approved"
+            elif executed:
+                decision = "approved"
+            elif denied:
+                decision = "denied"
+            else:
+                decision = "skipped"
+
+        if args.cloud or sync_mod.cloud_enabled(cfg):
+            result = sync_mod.sync_session(store, cfg, session_id)
+            if result["synced"]:
+                store.set_session_cloud_synced(session_id)
+                log("cloud sync OK for {}".format(session_id))
+            else:
+                log("cloud sync skipped: {}".format(result["reason"]))
+
+        store.set_session_status(session_id, "complete")
+        log("done. Run: cliproject show {}".format(session_id))
+    except Exception as e:
+        decision = "error"
+        log("ERROR: {}".format(e))
+        if store:
+            store.set_session_status(session_id, "error")
+    finally:
+        if store:
+            auditlog.write_audit(
+                store,
+                session_id=session_id,
+                trigger=trigger_name,
+                logs_collected=total_events,
+                sent_to_ai=sent_to_ai,
+                ai_response_id=response_id,
+                user_approval_requested=requested,
+                user_decision=decision,
+                commands_executed=commands_executed,
+                auto_approved=auto_approved,
             )
             log("audit entry written")
     return 0 if decision != "error" else 1
@@ -361,9 +458,10 @@ def cmd_show(args, cfg):
         print("  approval [{}] {} -> {}".format(u["timestamp"], u["command"], u["decision"]))
     for u in s["audit_log"]:
         print("  audit   [{}] trigger={} logs={} sent_to_ai={} approval_requested={} "
-              "decision={} executed={}".format(
+              "decision={} executed={}{}".format(
                   u["timestamp"], u["trigger"], u["logs_collected"], u["sent_to_ai"],
-                  u["user_approval_requested"], u["user_decision"], u["commands_executed"]))
+                  u["user_approval_requested"], u["user_decision"], u["commands_executed"],
+                  " auto_approved=true" if u.get("auto_approved") else ""))
     return 0
 
 
@@ -383,6 +481,13 @@ def main():
     p_diag.add_argument("--cloud", action="store_true",
                         help="force Postgres sync after local write")
     p_diag.set_defaults(func=cmd_diagnose)
+
+    p_ask = sub.add_parser(
+        "ask", help="manual query: collect + AI analysis focused on a user-reported issue")
+    p_ask.add_argument("query", help="description of the issue")
+    p_ask.add_argument("--cloud", action="store_true",
+                       help="force Postgres sync after local write")
+    p_ask.set_defaults(func=cmd_ask)
 
     p_watch = sub.add_parser("watch", help="start the Event Log trigger watcher")
     p_watch.set_defaults(func=cmd_watch)

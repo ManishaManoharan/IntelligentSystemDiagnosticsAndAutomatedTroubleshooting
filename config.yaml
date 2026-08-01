@@ -40,5 +40,6 @@ paths:
   triggers_yaml: "triggers/triggers.yaml"
   readonly_commands_yaml: "guardrails/readonly-commands.yaml"
   privileged_commands_yaml: "guardrails/privileged-commands.yaml"
+  safe_auto_commands_yaml: "guardrails/safe-auto-commands.yaml"
   prompt_template: "ai/prompt_template.txt"
   schema_sql: "storage/schema.sql"

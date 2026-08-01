@@ -18,7 +18,18 @@ class LocalStore:
     def _init_schema(self):
         schema_path = Path(__file__).resolve().parent / "schema.sql"
         self.conn.executescript(schema_path.read_text(encoding="utf-8"))
+        self._migrate()
         self.conn.commit()
+
+    def _migrate(self):
+        cols = {
+            r["name"]
+            for r in self.conn.execute("PRAGMA table_info(audit_log)").fetchall()
+        }
+        if "auto_approved" not in cols:
+            self.conn.execute(
+                "ALTER TABLE audit_log ADD COLUMN auto_approved INTEGER NOT NULL DEFAULT 0"
+            )
 
     def create_session(self, session_id, trigger_name, os_version="unknown"):
         self.conn.execute(
@@ -81,8 +92,8 @@ class LocalStore:
     def add_audit_entry(self, row):
         self.conn.execute(
             "INSERT INTO audit_log(timestamp, session_id, trigger, logs_collected, sent_to_ai, "
-            "ai_response_id, user_approval_requested, user_decision, commands_executed) "
-            "VALUES(?,?,?,?,?,?,?,?,?)",
+            "ai_response_id, user_approval_requested, user_decision, commands_executed, auto_approved) "
+            "VALUES(?,?,?,?,?,?,?,?,?,?)",
             (
                 row.get("timestamp", utcnow()),
                 row.get("session_id"),
@@ -93,6 +104,7 @@ class LocalStore:
                 1 if row.get("user_approval_requested") else 0,
                 row.get("user_decision", "pending"),
                 json.dumps(row.get("commands_executed") or [], ensure_ascii=False),
+                1 if row.get("auto_approved") else 0,
             ),
         )
         self.conn.commit()

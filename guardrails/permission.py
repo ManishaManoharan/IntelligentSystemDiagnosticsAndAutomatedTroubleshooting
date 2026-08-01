@@ -19,6 +19,16 @@ def load_privileged_commands(cfg):
     return data.get("privileged_commands", [])
 
 
+def load_safe_auto_commands(cfg):
+    data = load_yaml(cfg["paths"]["safe_auto_commands_yaml"], root=str(cfg.get("root", "")))
+    return data.get("safe_auto_commands", [])
+
+
+def is_safe_auto_command(cfg, command):
+    normalized = command.strip().lower()
+    return any(c.strip().lower() == normalized for c in load_safe_auto_commands(cfg))
+
+
 def validate_readonly_invocation(entry, params):
     specs = entry.get("parameters", {})
     for name, value in params.items():

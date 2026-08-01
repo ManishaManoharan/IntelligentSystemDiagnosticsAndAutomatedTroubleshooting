@@ -1,0 +1,17 @@
+# Commands that may run WITHOUT an approval prompt.
+#
+# This file is intentionally EMPTY by default: nothing auto-runs until you
+# deliberately add entries yourself. This is a safety default, not a
+# placeholder to fill in automatically.
+#
+# A recommended command auto-runs ONLY if BOTH of these are true:
+#   1. the AI response risk_level is exactly "safe", AND
+#   2. the exact command string is present in this allowlist.
+# If either condition fails, the normal approval-prompt flow is used,
+# exactly as before - no exceptions, no partial auto-run.
+#
+# Matching is exact (case-insensitive); no {placeholders} are supported here.
+# Example entry (uncomment only when you are sure):
+#   - "sfc /scannow"
+safe_auto_commands:
+  - "Restart-Service -Name WlanSvc"

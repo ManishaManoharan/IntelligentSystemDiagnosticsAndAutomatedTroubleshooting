@@ -43,7 +43,8 @@ CREATE TABLE IF NOT EXISTS audit_log (
     ai_response_id          TEXT,
     user_approval_requested INTEGER NOT NULL DEFAULT 0,
     user_decision           TEXT NOT NULL DEFAULT 'pending',
-    commands_executed       TEXT NOT NULL DEFAULT '[]'
+    commands_executed       TEXT NOT NULL DEFAULT '[]',
+    auto_approved           INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS user_approvals (
