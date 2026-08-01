@@ -1,0 +1,23 @@
+# Commands that modify system state. NEVER executed automatically: every
+# entry requires explicit user approval, and the approval is recorded in
+# user_approvals + audit_log. {placeholders} match any value.
+privileged_commands:
+  - command: "sfc /scannow"
+    description: "System File Checker - scans and repairs protected Windows system files"
+    risk: moderate
+    requires_approval: true
+
+  - command: "dism /online /cleanup-image /restorehealth"
+    description: "DISM image health restore - repairs Windows image corruption"
+    risk: moderate
+    requires_approval: true
+
+  - command: "Restart-Service -Name {service}"
+    description: "Restarts a stopped Windows service"
+    risk: moderate
+    requires_approval: true
+
+  - command: "Clear-WindowsUpdateCache"
+    description: "Clears Windows Update download cache"
+    risk: low
+    requires_approval: true

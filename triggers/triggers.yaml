@@ -1,0 +1,28 @@
+# Trigger definitions — config-driven, never hardcoded.
+# source: EventLog | manual
+# action: collect_and_analyze (only supported action for now)
+triggers:
+  - name: fatal_application_error
+    source: EventLog
+    log_name: Application
+    level: Critical
+    event_ids: [1000, 1001]
+    action: collect_and_analyze
+
+  - name: fatal_system_error
+    source: EventLog
+    log_name: System
+    level: Critical
+    event_ids: [41, 6008]
+    action: collect_and_analyze
+
+  - name: driver_failure
+    source: EventLog
+    log_name: System
+    level: Error
+    event_ids: [7000, 7001, 7026, 7023]
+    action: collect_and_analyze
+
+  - name: cli_manual_trigger
+    source: manual
+    action: collect_and_analyze

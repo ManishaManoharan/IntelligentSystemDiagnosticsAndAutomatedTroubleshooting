@@ -1,0 +1,20 @@
+# The ONLY commands the CLI may run for log collection. Every entry is
+# strictly read-only. Anything outside this list requires explicit user
+# approval through the permission flow (guardrails/permission.py).
+readonly_commands:
+  - id: collect_eventlog
+    script: "collectors/collect-eventlog.ps1"
+    description: "Last N Critical/Error events from System + Application logs (read-only)"
+    parameters:
+      MaxEvents: { type: int, min: 1, max: 200, default: 50 }
+      IncludeWindowsUpdate: { type: bool, default: false }
+
+  - id: collect_system_snapshot
+    script: "collectors/collect-system-snapshot.ps1"
+    description: "OS/CPU/RAM/disk snapshot + driver errors + failed automatic services (read-only)"
+    parameters: {}
+
+  - id: collect_crashdumps
+    script: "collectors/collect-crashdumps.ps1"
+    description: "Crash dump / WER metadata only (names, timestamps, sizes - read-only)"
+    parameters: {}
